@@ -38,3 +38,22 @@ ASE_NEB_TEST_MACE_GEOMETRY=/path/to/geometry.xyz python -m pytest
 ```
 
 This is an integration smoke test, not scientific validation.
+
+## Preparing inputs
+
+Supply separate, single-frame geometries in a format ASE can read, such as XYZ.
+They must contain the same atoms in **identical atom order**, including explicit
+hydrogens where appropriate. Matching element sequences alone cannot prove
+correct atom mapping. Use consistent charge, spin, geometry, and molecular
+state, verify the MACE model supports the elements and chemistry, and assess
+its energy/force units and accuracy for the reaction. ASE and this workflow
+assume energies in eV, lengths in Angstrom, and forces in eV/Angstrom.
+
+Optimize and verify both endpoints with an appropriate, consistent calculator
+before running. Align their coordinates and inspect the interpolation: no
+atom mapping, alignment, endpoint optimization, or chemical validation is
+performed. This version accepts non-periodic, unconstrained systems only.
+When present, endpoint `charge`, `spin`, `total_charge`, and `total_spin`
+metadata must match; this check cannot establish the system's electronic state.
+Linear interpolation can create atomic overlaps; IDPP may improve the initial
+path but does not guarantee a chemically meaningful one.
