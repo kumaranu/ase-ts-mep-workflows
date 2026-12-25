@@ -140,3 +140,25 @@ def test_idpp_interpolation(tmp_path):
     )
     assert len(read(result.path, ":")) == 4
     assert json.loads(result.metadata.read_text())["config"]["interpolation"] == "idpp"
+
+
+def test_cli_mace_adapter_and_nonconvergence(tmp_path, monkeypatch, capsys):
+    reactant, product = endpoints()
+    write(tmp_path / "r.xyz", reactant)
+    write(tmp_path / "p.xyz", product)
+    (tmp_path / "model").write_bytes(b"test model")
+    calculators = types.ModuleType("mace.calculators")
+    calculators.MACECalculator = lambda **kwargs: CurvedDoubleWell()
+    monkeypatch.setitem(sys.modules, "mace", types.ModuleType("mace"))
+    monkeypatch.setitem(sys.modules, "mace.calculators", calculators)
+    monkeypatch.setattr("ase_ts_mep_workflows.cli.version", lambda _: "test-version")
+    args = [
+        "--reactant", str(tmp_path / "r.xyz"), "--product", str(tmp_path / "p.xyz"),
+        "--model", str(tmp_path / "model"), "--output", str(tmp_path / "run"),
+        "--steps", "0", "--climb",
+    ]
+    assert main(args) == 2
+    assert "did not converge" in capsys.readouterr().err
+    metadata = json.loads((tmp_path / "run" / "metadata.json").read_text())
+    assert metadata["calculator"]["details"]["mace_torch_version"] == "test-version"
+    assert metadata["calculator"]["details"]["model_sha256"] == hashlib.sha256(b"test model").hexdigest()
