@@ -100,3 +100,43 @@ def test_three_image_climbing_force_is_included_in_convergence(tmp_path):
     assert stages[1]["stage"] == "climb"
     assert not result.converged
     assert stages[1]["residual_ev_per_a"] > 0.1
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"images": 2}, {"images": 3.5}, {"steps": -1}, {"fmax": float("nan")},
+     {"spring": 0}, {"interpolation": "bad"}, {"climb": "yes"}],
+)
+def test_invalid_config(kwargs):
+    with pytest.raises(ValueError):
+        NEBConfig(**kwargs)
+
+
+def test_invalid_endpoint_and_multiple_frames(tmp_path):
+    reactant, product = endpoints()
+    product.numbers[0] = 2
+    with pytest.raises(ValueError, match="same atom order"):
+        run_neb(reactant, product, CurvedDoubleWell(), tmp_path / "bad")
+    assert not (tmp_path / "bad").exists()
+    product = reactant.copy()
+    product.pbc = True
+    with pytest.raises(ValueError, match="non-periodic"):
+        run_neb(reactant, product, CurvedDoubleWell(), tmp_path / "periodic")
+    product.pbc = False
+    product.info["charge"] = 1
+    with pytest.raises(ValueError, match="charge"):
+        run_neb(reactant, product, CurvedDoubleWell(), tmp_path / "charge")
+    write(tmp_path / "frames.xyz", [reactant, product], format="xyz")
+    with pytest.raises(ValueError, match="exactly one"):
+        read_endpoint(tmp_path / "frames.xyz")
+
+
+def test_idpp_interpolation(tmp_path):
+    reactant = Atoms("Cu2", positions=[[0, 0, 0], [2.4, 0, 0]])
+    product = Atoms("Cu2", positions=[[0, 0, 0], [3.0, 0.2, 0]])
+    result = run_neb(
+        reactant, product, EMT(), tmp_path / "idpp",
+        NEBConfig(images=4, interpolation="idpp", steps=0),
+    )
+    assert len(read(result.path, ":")) == 4
+    assert json.loads(result.metadata.read_text())["config"]["interpolation"] == "idpp"
