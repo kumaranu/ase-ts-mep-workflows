@@ -1,0 +1,102 @@
+import csv
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import types
+
+import numpy as np
+import pytest
+from ase import Atoms
+from ase.calculators.calculator import Calculator, all_changes
+from ase.calculators.emt import EMT
+from ase.io import read, write
+
+from ase_ts_mep_workflows import NEBConfig, read_endpoint, run_neb
+from ase_ts_mep_workflows.cli import main
+
+
+class CurvedDoubleWell(Calculator):
+    implemented_properties = ["energy", "forces"]
+
+    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+        super().calculate(atoms, properties, system_changes)
+        x, y, z = atoms.positions[0]
+        offset = y - 0.5 * (1 - x * x)
+        self.results = {
+            "energy": (x * x - 1) ** 2 + offset**2 + z**2,
+            "forces": np.array([[-4 * x * (x * x - 1) - 2 * offset * x, -2 * offset, -2 * z]]),
+        }
+
+
+class StraightDoubleWell(Calculator):
+    implemented_properties = ["energy", "forces"]
+
+    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+        super().calculate(atoms, properties, system_changes)
+        x, y, z = atoms.positions[0]
+        self.results = {
+            "energy": (x * x - 1) ** 2 + y**2 + z**2,
+            "forces": np.array([[-4 * x * (x * x - 1), -2 * y, -2 * z]]),
+        }
+
+
+def endpoints():
+    return Atoms("H", positions=[[-1, 0, 0]]), Atoms("H", positions=[[1, 0, 0]])
+
+
+def test_neb_and_climb_outputs(tmp_path):
+    reactant, product = endpoints()
+    result = run_neb(
+        reactant, product, CurvedDoubleWell(), tmp_path / "run",
+        NEBConfig(images=5, fmax=0.02, steps=500, climb=True),
+        calculator_metadata={"model": "analytic test"},
+    )
+    assert result.converged
+    metadata = json.loads(result.metadata.read_text())
+    assert [stage["stage"] for stage in metadata["stages"]] == ["neb", "climb"]
+    assert all(stage["converged"] and stage["residual_ev_per_a"] <= 0.02 for stage in metadata["stages"])
+    assert metadata["calculator"]["details"]["model"] == "analytic test"
+    images = read(result.path, ":")
+    assert len(images) == 5
+    assert np.allclose(images[0].positions, reactant.positions)
+    assert np.allclose(images[-1].positions, product.positions)
+    assert images[2].positions[0, 1] > 0.1
+    assert np.allclose(reactant.positions, [[-1, 0, 0]])
+    assert np.allclose(product.positions, [[1, 0, 0]])
+    with result.energies.open() as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 5
+    assert float(rows[0]["relative_to_reactant_eV"]) == pytest.approx(0)
+    assert float(rows[2]["energy_eV"]) == pytest.approx(images[2].get_potential_energy())
+    assert metadata["highest_image"] == 2
+    assert (result.output_dir / "climb.log").is_file()
+    with pytest.raises(FileExistsError):
+        run_neb(reactant, product, CurvedDoubleWell(), result.output_dir)
+
+
+def test_nonconvergence_does_not_run_climbing(tmp_path):
+    result = run_neb(
+        *endpoints(), CurvedDoubleWell(), tmp_path / "run",
+        NEBConfig(images=5, steps=0, fmax=0.001, climb=True),
+    )
+    metadata = json.loads(result.metadata.read_text())
+    assert not result.converged
+    assert not metadata["converged"]
+    assert [stage["stage"] for stage in metadata["stages"]] == ["neb"]
+    assert not (result.output_dir / "climb.log").exists()
+
+
+def test_three_image_climbing_force_is_included_in_convergence(tmp_path):
+    reactant = Atoms("H", positions=[[-1, 0, 0]])
+    product = Atoms("H", positions=[[1.2, 0, 0]])
+    result = run_neb(
+        reactant, product, StraightDoubleWell(), tmp_path / "run",
+        NEBConfig(images=3, steps=0, fmax=0.01, climb=True),
+    )
+    stages = json.loads(result.metadata.read_text())["stages"]
+    assert stages[0]["converged"]
+    assert stages[1]["stage"] == "climb"
+    assert not result.converged
+    assert stages[1]["residual_ev_per_a"] > 0.1
