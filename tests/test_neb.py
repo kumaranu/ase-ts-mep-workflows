@@ -162,3 +162,37 @@ def test_cli_mace_adapter_and_nonconvergence(tmp_path, monkeypatch, capsys):
     metadata = json.loads((tmp_path / "run" / "metadata.json").read_text())
     assert metadata["calculator"]["details"]["mace_torch_version"] == "test-version"
     assert metadata["calculator"]["details"]["model_sha256"] == hashlib.sha256(b"test model").hexdigest()
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ASE_NEB_TEST_MACE_MODEL") or not os.environ.get("ASE_NEB_TEST_MACE_GEOMETRY"),
+    reason="set ASE_NEB_TEST_MACE_MODEL and ASE_NEB_TEST_MACE_GEOMETRY for a real MACE test",
+)
+def test_real_mace_cli(tmp_path):
+    reactant = read(os.environ["ASE_NEB_TEST_MACE_GEOMETRY"])
+    product = reactant.copy()
+    product.positions[0, 0] += 0.1
+    write(tmp_path / "r.xyz", reactant)
+    write(tmp_path / "p.xyz", product)
+    command = [
+        sys.executable, "-m", "ase_ts_mep_workflows.cli",
+        "--reactant", str(tmp_path / "r.xyz"), "--product", str(tmp_path / "p.xyz"),
+        "--model", os.environ["ASE_NEB_TEST_MACE_MODEL"], "--output", str(tmp_path / "run"),
+        "--images", "3", "--steps", "0", "--fmax", "1e-10",
+    ]
+    completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert completed.returncode == 2, completed.stderr
+    metadata = json.loads((tmp_path / "run" / "metadata.json").read_text())
+    assert metadata["calculator"]["class"].endswith(".MACECalculator")
+    assert not metadata["converged"]
+    assert np.isfinite(metadata["maximum_relative_energy_ev"])
+    success_command = command.copy()
+    success_command[success_command.index(str(tmp_path / "run"))] = str(tmp_path / "converged")
+    success_command[success_command.index("1e-10")] = "1e5"
+    success_command.append("--climb")
+    completed = subprocess.run(success_command, capture_output=True, text=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+    metadata = json.loads((tmp_path / "converged" / "metadata.json").read_text())
+    assert metadata["converged"]
+    assert [stage["stage"] for stage in metadata["stages"]] == ["neb", "climb"]
+    assert len(read(tmp_path / "converged" / "path.extxyz", ":")) == 3
