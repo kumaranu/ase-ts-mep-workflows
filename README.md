@@ -57,3 +57,40 @@ When present, endpoint `charge`, `spin`, `total_charge`, and `total_spin`
 metadata must match; this check cannot establish the system's electronic state.
 Linear interpolation can create atomic overlaps; IDPP may improve the initial
 path but does not guarantee a chemically meaningful one.
+
+## Command line
+
+```bash
+ase-neb --reactant reactant.xyz --product product.xyz \
+  --model /path/to/trusted.model --output my-path \
+  --images 7 --interpolation idpp --climb
+```
+
+`--images` includes the two fixed endpoints. `--climb` first converges ordinary
+NEB and only then starts CI-NEB; `--steps` is the maximum FIRE iterations
+**per stage**. `--fmax` is the NEB residual threshold in eV/Angstrom.
+The reported residual is the maximum norm of the modified NEB force on any
+atom, including the climbing image, matching FIRE's convergence criterion.
+The CLI uses one serial MACE calculator on CPU by default; `--device cuda` and
+`--dtype` are available. See `ase-neb --help`. Model compatibility, memory,
+runtime, and convergence depend on the calculation.
+
+Exit codes are 0 for convergence, 2 for a completed but unconverged path, and
+1 for a reported input or runtime error. Unexpected errors also exit nonzero.
+An output directory must not already exist. A failed calculation can leave a
+partial directory; `metadata.json` is written last and its `converged` field
+must be checked even when present.
+
+The output contains:
+
+* `path.extxyz`: final images, including endpoints, with energies in eV.
+* `energies.csv`: image energies and differences from the reactant in eV.
+* `neb.log`, and `climb.log` when the climbing stage runs: FIRE logs.
+* `metadata.json`: settings, stage convergence/residuals, software versions,
+  MACE model path and SHA-256, and highest-image energy information.
+
+The recorded maximum is over discrete images **including endpoints**. It is
+not automatically a saddle point or a validated barrier. Review images,
+forces, convergence, endpoint stationarity, and model applicability; a
+candidate saddle requires independent frequency/IRC and higher-level
+validation as appropriate.
