@@ -94,3 +94,25 @@ not automatically a saddle point or a validated barrier. Review images,
 forces, convergence, endpoint stationarity, and model applicability; a
 candidate saddle requires independent frequency/IRC and higher-level
 validation as appropriate.
+
+## Python API
+
+```python
+from mace.calculators import MACECalculator
+from ase_ts_mep_workflows import NEBConfig, read_endpoint, run_neb
+
+reactant = read_endpoint("reactant.xyz")
+product = read_endpoint("product.xyz")
+calculator = MACECalculator(model_paths="trusted.model", device="cpu")
+result = run_neb(
+    reactant, product, calculator, "my-path",
+    NEBConfig(images=7, climb=True),
+)
+print(result.converged, result.path)
+```
+
+The supplied calculator must support energies and forces in ASE units. It is
+shared serially between images; inputs are copied and not modified. The API
+returns a `NEBResult` even if optimization did not converge. Optional
+`calculator_metadata` records caller-supplied string provenance; unlike the
+CLI, the API does not automatically hash a MACE model.
